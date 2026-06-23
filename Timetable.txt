@@ -1,0 +1,11 @@
+Timetable successfully generated!
+Search steps taken: 36
+        Time Slot   Venue
+CSC711  Mon 09:00  Hall A
+CSC712  Mon 14:00  Hall A
+CSC713  Mon 09:00   Lab 1
+CSC714  Mon 14:00  Hall B
+CSC715  Mon 14:00   Lab 1
+MAT701  Tue 09:00  Hall A
+STA701  Mon 09:00  Hall B
+PHY701  Tue 09:00  Hall B
