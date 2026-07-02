@@ -1,4 +1,55 @@
 import pandas as pd
+from visualizer import visualize_search_tree, print_tree_summary
+
+class NodeTracker:
+    """Tracks all nodes explored during search for visualization"""
+    
+    def __init__(self):
+        self.nodes = []
+        self.node_id = 0
+        self.current_path = []  # Track the current path for parent-child relationships
+    
+    def add_node(self, exam, time, venue, success, backtrack=False, parent_id=None):
+        """Record a node in the search tree"""
+        node = {
+            'id': self.node_id,
+            'parent_id': parent_id,
+            'exam': exam,
+            'time': time,
+            'venue': venue,
+            'success': success,
+            'backtrack': backtrack,
+            'depth': len(self.current_path)  # Track depth for visualization
+        }
+        self.nodes.append(node)
+        self.node_id += 1
+        return node['id']
+    
+    def clear(self):
+        """Reset the tracker for a new search run"""
+        self.nodes = []
+        self.node_id = 0
+        self.current_path = []
+    
+    def get_total_nodes(self):
+        """Return total number of nodes explored"""
+        return len(self.nodes)
+    
+    def get_successful_nodes(self):
+        """Return count of successful nodes"""
+        return sum(1 for n in self.nodes if n['success'] and not n['backtrack'])
+    
+    def get_failed_nodes(self):
+        """Return count of failed nodes"""
+        return sum(1 for n in self.nodes if not n['success'] and not n['backtrack'])
+    
+    def get_backtrack_nodes(self):
+        """Return count of backtracking nodes"""
+        return sum(1 for n in self.nodes if n['backtrack'])
+
+
+###############################################################
+
 
 #QUESTION A: CSP FORMULATION
 
@@ -75,7 +126,12 @@ class TimetableScheduler:
         self.exams_list = list(self.variables.keys())
         self.search_steps = 0
 
-    def ValidAssignment (self, exam, time, venue, schedule):
+        self.tracker = NodeTracker() 
+
+    def reset_tracker(self):
+        self.tracker.clear()
+
+    def ValidAssignment(self, exam, time, venue, schedule):
 
         #Constraint 1: Computer based exams must be scheduled in Lab 1
         exam_type = self.variables[exam]["type"]
@@ -109,11 +165,10 @@ class TimetableScheduler:
         
         return True
     
-#QUESTION B: CSP SOLVER IMPLEMENTATION
+    #QUESTION B: CSP SOLVER IMPLEMENTATION
 
     #Assignment function_ 1 backtrack iteration
-    def Backtrack(self, timetable):
-
+    def Backtrack(self, timetable, parent_id=None):
         if len(timetable) == len(self.exams_list):
             return timetable
 
@@ -121,23 +176,43 @@ class TimetableScheduler:
 
         for time, venue in self.domain:
             self.search_steps += 1
+            
+            # Check if assignment is valid
             if self.ValidAssignment(next_exam, time, venue, timetable):
+                # Assignment is valid - record successful node
                 timetable[next_exam] = (time, venue)
+                node_id = self.tracker.add_node(
+                    next_exam, time, venue, 
+                    success=True, 
+                    backtrack=False, 
+                    parent_id=parent_id
+                )
 
-                result = self.Backtrack(timetable)
+                # Recurse
+                result = self.Backtrack(timetable, node_id)
                 if result is not None:
                     return result
 
+                # If we get here, this path led to failure - record backtrack
+                self.tracker.add_node(
+                    next_exam, time, venue, 
+                    success=False, 
+                    backtrack=True, 
+                    parent_id=parent_id
+                )
                 del timetable[next_exam]
+            else:
+                # Assignment failed immediately - record failed node
+                self.tracker.add_node(
+                    next_exam, time, venue, 
+                    success=False, 
+                    backtrack=False, 
+                    parent_id=parent_id
+                )
 
         return None
 
-    #Recursive backtrack until solved
-    def RecursiveBacktrack(self):
-        self.search_steps = 0
-        return self.Backtrack({})
-
-#QUESTION C: SEARCH STRATEGIES    
+    #QUESTION C: SEARCH STRATEGIES    
 
     #Creating the valid starting domain for each exam
     def InitialDomains(self):
@@ -221,8 +296,7 @@ class TimetableScheduler:
         return updatedDomains
 
     #Improved Backtracking using MRV, Degree Heuristic and Forward Checking
-    def ImprovedBacktrack(self, timetable, domains):
-
+    def ImprovedBacktrack(self, timetable, domains, parent_id=None):
         if len(timetable) == len(self.exams_list):
             return timetable
 
@@ -233,6 +307,12 @@ class TimetableScheduler:
 
             if self.ValidAssignment(nextExam, time, venue, timetable):
                 timetable[nextExam] = (time, venue)
+                node_id = self.tracker.add_node(
+                    nextExam, time, venue, 
+                    success=True, 
+                    backtrack=False, 
+                    parent_id=parent_id
+                )
 
                 updatedDomains = self.ForwardCheck(
                     timetable,
@@ -243,24 +323,31 @@ class TimetableScheduler:
                 if updatedDomains is not None:
                     result = self.ImprovedBacktrack(
                         timetable,
-                        updatedDomains
+                        updatedDomains,
+                        node_id
                     )
 
                     if result is not None:
                         return result
 
+                # Backtrack - record this
+                self.tracker.add_node(
+                    nextExam, time, venue, 
+                    success=False, 
+                    backtrack=True, 
+                    parent_id=parent_id
+                )
                 del timetable[nextExam]
+            else:
+                # Failed assignment
+                self.tracker.add_node(
+                    nextExam, time, venue, 
+                    success=False, 
+                    backtrack=False, 
+                    parent_id=parent_id
+                )
 
         return None
-
-    #Running the improved search strategy
-    def ImprovedRecursiveBacktrack(self):
-        
-        self.search_steps = 0
-        
-        domains = self.InitialDomains()
-        
-        return self.ImprovedBacktrack({}, domains)
 
     #Counting how many options a value removes from the remaining exams
     def CountValueImpact(self, exam, time, venue, timetable, domains):
@@ -313,24 +400,24 @@ class TimetableScheduler:
         return orderedValues
 
     #Improved backtracking using MRV, Degree Heuristic, Forward Checking and LCV
-    def LCVBacktrack(self, timetable, domains):
-
+    def LCVBacktrack(self, timetable, domains, parent_id=None):
         if len(timetable) == len(self.exams_list):
             return timetable
 
         nextExam = self.SelectExamMRV(timetable, domains)
-        
-        orderedValues = self.OrderValuesLCV(
-            nextExam,
-            timetable,
-            domains
-        )
+        orderedValues = self.OrderValuesLCV(nextExam, timetable, domains)
 
         for time, venue in orderedValues:
             self.search_steps += 1
 
             if self.ValidAssignment(nextExam, time, venue, timetable):
                 timetable[nextExam] = (time, venue)
+                node_id = self.tracker.add_node(
+                    nextExam, time, venue, 
+                    success=True, 
+                    backtrack=False, 
+                    parent_id=parent_id
+                )
 
                 updatedDomains = self.ForwardCheck(
                     timetable,
@@ -341,24 +428,48 @@ class TimetableScheduler:
                 if updatedDomains is not None:
                     result = self.LCVBacktrack(
                         timetable,
-                        updatedDomains
+                        updatedDomains,
+                        node_id
                     )
 
                     if result is not None:
                         return result
 
+                self.tracker.add_node(
+                    nextExam, time, venue, 
+                    success=False, 
+                    backtrack=True, 
+                    parent_id=parent_id
+                )
                 del timetable[nextExam]
+            else:
+                self.tracker.add_node(
+                    nextExam, time, venue, 
+                    success=False, 
+                    backtrack=False, 
+                    parent_id=parent_id
+                )
 
         return None
 
-    #Running the strategy that also uses Least Constraining Value
-    def LCVRecursiveBacktrack(self):
-
+    # ========== FIXED: These methods are now INSIDE the class ==========
+    def RecursiveBacktrack(self):
         self.search_steps = 0
-        
+        self.tracker.clear()  # Reset tracker
+        return self.Backtrack({})
+
+    def ImprovedRecursiveBacktrack(self):
+        self.search_steps = 0
+        self.tracker.clear()  # Reset tracker
         domains = self.InitialDomains()
-        
+        return self.ImprovedBacktrack({}, domains)
+
+    def LCVRecursiveBacktrack(self):
+        self.search_steps = 0
+        self.tracker.clear()  # Reset tracker
+        domains = self.InitialDomains()
         return self.LCVBacktrack({}, domains)
+
 
 #QUESTION D: COMPARING STRATEGIES
 
@@ -796,3 +907,55 @@ if __name__ == "__main__":
 
     # Displaying the performance of each search strategy
     print(overconstrained_results_df.to_string(index=False))
+
+    # QUESTION F: SEARCH TREE VISUALIZER
+
+    print("\n" + "="*70)
+    print("QUESTION F: SEARCH TREE VISUALIZER")
+    print("="*70)
+
+    # Create a fresh scheduler for visualization
+    vis_scheduler = TimetableScheduler()
+
+    # Run simple backtracking and capture tree
+    print("\nGenerating search tree for Simple Backtracking...")
+    simple_solution = vis_scheduler.RecursiveBacktrack()
+    simple_nodes = vis_scheduler.tracker.nodes
+
+    if simple_solution:
+        print(f"Simple backtracking found solution in {vis_scheduler.search_steps} steps")
+        print_tree_summary(simple_nodes)
+        simple_tree_path = visualize_search_tree(simple_nodes, "Simple Backtracking", "simple_search_tree")
+        print(f"Simple tree saved to: {simple_tree_path}")
+
+    # Run improved strategy and capture tree
+    print("\nGenerating search tree for Improved Strategy (MRV + Degree + FC)...")
+    vis_scheduler.tracker.clear()
+    improved_solution = vis_scheduler.ImprovedRecursiveBacktrack()
+    improved_nodes = vis_scheduler.tracker.nodes
+
+    if improved_solution:
+        print(f"Improved strategy found solution in {vis_scheduler.search_steps} steps")
+        print_tree_summary(improved_nodes)
+        improved_tree_path = visualize_search_tree(improved_nodes, "Improved Strategy", "improved_search_tree")
+        print(f"Improved tree saved to: {improved_tree_path}")
+
+    # Run LCV strategy and capture tree
+    print("\nGenerating search tree for LCV Strategy...")
+    vis_scheduler.tracker.clear()
+    lcv_solution = vis_scheduler.LCVRecursiveBacktrack()
+    lcv_nodes = vis_scheduler.tracker.nodes
+
+    if lcv_solution:
+        print(f"LCV strategy found solution in {vis_scheduler.search_steps} steps")
+        print_tree_summary(lcv_nodes)
+        lcv_tree_path = visualize_search_tree(lcv_nodes, "LCV Strategy", "lcv_search_tree")
+        print(f"LCV tree saved to: {lcv_tree_path}")
+
+    print("\n" + "="*70)
+    print("Search tree visualizations complete!")
+    print("Check the generated PNG files:")
+    print("  - simple_search_tree.png")
+    print("  - improved_search_tree.png") 
+    print("  - lcv_search_tree.png")
+    print("="*70)
